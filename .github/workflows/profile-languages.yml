@@ -1,0 +1,60 @@
+name: Most Used Languages
+
+on:
+  schedule:
+    - cron: '0 7 * * *' # 10:00 Moscow
+  workflow_dispatch:
+    inputs:
+      test_only:
+        description: Check rendering with sample data without accessing private repositories or publishing
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: profile-languages
+  cancel-in-progress: false
+
+jobs:
+  languages:
+    if: github.repository == 'CrazyL3gend/CrazyL3gend' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Test aggregation and both themes
+        run: node .github/scripts/languages.cjs --test
+      - name: Read language totals and render cards
+        id: render
+        if: inputs.test_only != true
+        env:
+          GH_TOKEN: ${{ secrets.PROFILE_LANGUAGES_TOKEN }}
+        run: |
+          if [[ -z "$GH_TOKEN" ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == "schedule" ]]; then
+              echo "::warning::Waiting for PROFILE_LANGUAGES_TOKEN. Existing SVGs preserved."
+              exit 0
+            fi
+            echo "::error::Set PROFILE_LANGUAGES_TOKEN with read-only metadata access to personal repositories."
+            exit 1
+          fi
+          node .github/scripts/languages.cjs
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Publish only changed SVGs
+        if: steps.render.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add -- profile-assets/card-langs-{light,dark}.svg
+          if git diff --cached --quiet; then
+            echo "Both language cards are up to date."
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Refresh profile language cards'
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin HEAD:main
